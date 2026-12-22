@@ -1,6 +1,75 @@
 # Changelog
 
-All notable changes to this project are documented here.
+All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
+
+## [0.3.0] - 2026-12-22
+
+The agent is no longer only for Laravel: it now writes to Markdown blogs too. And it survives restarts, network failures and changes you make by hand on GitHub, any of which could leave an article stuck.
+
+**If you run it on a Laravel site, update: this version fixes a critical vulnerability** (see Security).
+
+### Upgrading from 0.2.0
+
+```bash
+git -C /root/vertice-content-agent pull
+bash /root/vertice-content-agent/deploy/install.sh
+```
+
+- If `git pull` complains about divergent branches, your clone predates a rewrite of the history on 2026-10-31. Run `git -C /root/vertice-content-agent fetch origin` and `git -C /root/vertice-content-agent reset --hard origin/main` instead.
+- **Set `VCA_LOCAL_AREAS`** if you work in specific places (`VCA_LOCAL_AREAS=murcia,cartagena`). The list used to be fixed in the code and now it's empty by default. No other setting changes.
+- The database is migrated on the first start. A copy from before is kept as `backups/antes-de-migrar-v0.sqlite3`, and 0.2.0 still works with the migrated one if you need to go back.
+- If you had adapted `vca/site.py` or `vca/render.py`, that code now lives in `vca/sites/`. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to write an adapter.
+
+### Added
+
+- **Markdown sites.** `VCA_SITE_TYPE` accepts `astro`, `hugo`, `jekyll` and `markdown`, with settings for folders, URLs, front matter and categories. An optional `vca.json` describes your services and projects.
+- **`vca demo`** runs the real agent through a full cycle with no tokens and no network.
+- **`/tema <idea>`** turns your own topic into a proposal with its search data. `/ayuda` explains how it works, and the bot registers its command menu.
+- **Your edits count.** If you commit to the PR branch, the agent publishes your version instead of its own, and asking for changes starts from your text. If a new draft would lose something of yours, such as the title or an image, it leaves your version alone and tells you. If you merge or close the PR on GitHub, it notices and carries on from there.
+- **Work survives restarts.** Tasks wait in a queue on disk, transient failures (network, Telegram, GitHub, Claude's usage limit) are retried with growing pauses, and messages that Telegram couldn't take are sent later.
+- **Editorial review** of every draft: keyword missing from the headings, filler phrases, endless paragraphs, missing internal links, a title too close to another article and, for you to confirm, figures that don't come from your data. Improvements also say what changes.
+- **More search signals:** pages losing impressions, pages that rank well but get no clicks, articles competing for the same query, and what Google has indexed.
+- **Reminders** of undecided proposals, unreviewed drafts and merged articles still not in production. Alerts when Google hasn't crawled an article after a week, or has and won't index it.
+- A "✋ No lo publiques" button stops a publication at any point before the merge.
+- Daily database backups with rotation, and `vca backup` to make one while the service runs.
+- A warning two weeks before the GitHub token expires.
+- New settings: `VCA_LOCAL_AREAS`, `VCA_COOLDOWN_DAYS`, `VCA_REMIND_DAYS`, `VCA_MERGE_METHOD`, `VCA_REQUIRE_CI` and `VCA_BACKUPS`.
+
+### Changed
+
+- Improving an article keeps what the agent can't write: images, embeds, components and shortcodes, code blocks with a title or highlighted lines, admonitions, extra fields of the registry or the front matter, and extra parameters and sections of a Blade view. If it would break something, such as a footnote or a template expression in the middle of a sentence, it leaves the article alone and says why.
+- The review message, the preview and the PR show everything that gets published: the excerpt, the keywords and the closing line were only in the diff.
+- A topic you rejected or let expire, and an article changed recently, aren't proposed again for four weeks.
+- `vca plan`, `vca learn` and `vca report` are handed to the service if it's running, so they never clash with it.
+- `vca check` also reports whether articles are where it expects them, whether the bot can be added to groups and when the GitHub token expires.
+- Expected failures (configuration, network, permissions) are one readable line in the console instead of a traceback.
+
+### Fixed
+
+- An error from Claude, or a network failure while drafting or publishing, left the proposal stuck with no buttons.
+- Restarting the service lost the queued work, and a Telegram failure at the moment of approving lost the approval.
+- A draft whose PR had been merged by hand stayed "to review" forever, publishing it failed with an empty git error, and discarding it worked even though the article was already in `main`.
+- Improving an article dropped the `#anchor` and the `?query` of its internal links.
+- An improvement overwrote whatever had changed in that article in `main` since the agent read it.
+- "Request changes" followed by `/cancelar` didn't bring the draft's buttons back.
+- If GitHub refused to close the PR of a discarded draft, only the log said so.
+- An improvement that kept its headline was reported as live before being deployed. The agent now looks for sentences that only the new version has.
+- If deleting the branch failed after a merge, the article was never marked as merged.
+- One Search Console error left the rest of the articles unmeasured.
+- A response cut off halfway counted as an unexpected error instead of being tried again.
+- The same topics came back week after week, and articles published days earlier were proposed for improvement.
+- A NUL character in the model's text broke the draft.
+- The log grew by one line every two minutes for no reason.
+
+### Security
+
+- **Fix (critical):** code injection through the metadata of a draft on Laravel sites, in 0.1.0 and 0.2.0. The title, the description, the keywords and the closing line go to the template as parameters, and PHP tags in them weren't rejected. A model steered by a manipulated search query could have used them to run code in the site's CI, which starts when the PR is opened, and in production if you published the article. These fields can no longer contain `<`, `>`, `@`, `{` or `}`.
+- Markdown output gets the same treatment as Blade: everything that HTML, MDX, Hugo shortcodes or Liquid could interpret is stored as entities, and a final check rejects what is left outside the code. In Jekyll and Eleventy, which also process code blocks, template syntax is rejected there too.
+- Titles and descriptions of Markdown sites can't contain `<`, `>`, `{`, `}` or straight double quotes, because templates often print them unescaped.
+- Pushing to a PR branch only works if it's still where the agent last saw it, so a commit of yours can't get lost. A branch with commits that the agent hasn't read is never overwritten.
+- Commits, merges and PRs written by the agent can't close issues or mention anyone, not even with `GH-1`.
+- Files created by the `vca` shortcut are readable only by the service user, like the ones the service creates.
+- CI also runs ruff with its security rules, mypy in strict mode, ShellCheck and the demo, on Python 3.9 to 3.14.
 
 ## [0.2.0] - 2026-10-31
 
