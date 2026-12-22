@@ -24,6 +24,7 @@ info() { printf '==> %s\n' "$*"; }
 warn() { printf 'AVISO: %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 trap 'die "fallo en la línea ${LINENO}"' ERR
+cd /  # quien entra como root está en /root, donde el usuario del servicio no puede ni mirar: find se negaría a seguir
 
 [[ ${EUID} -eq 0 ]] || die "ejecútalo como root"
 [[ -f "${SRC_DIR}/vca/__main__.py" ]] || die "no encuentro el código en ${SRC_DIR}"

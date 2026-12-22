@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.2] - 2026-12-22
+
+### Fixed
+
+- The installer stopped halfway ("fallo en la línea 56") if you ran it from `/root`, which is where you land when you log in to a server as root. It happened in 0.3.0 and 0.3.1, both on new servers and when updating. To finish the job, `git pull` and run `deploy/install.sh` again.
+
+### Changed
+
+- CI now installs the agent for real, twice and from `/root`, and checks that the service stays stopped, and says why, until it's configured.
+
 ## [0.3.1] - 2026-12-22
 
 Small fixes found while reviewing the code this agent shares with [vertice-linkedin-agent](https://github.com/miguelmartt/vertice-linkedin-agent). To upgrade, `git pull` and run `deploy/install.sh` again. If you come from 0.2.0 or earlier, read the notes of 0.3.0 first: on Laravel sites it fixes a critical vulnerability.

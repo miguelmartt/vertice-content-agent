@@ -5,4 +5,4 @@ artículos para el blog, los redacta con Claude Code, los publica como PR tras
 tu aprobación en Telegram y aprende de cómo rinden.
 """
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"

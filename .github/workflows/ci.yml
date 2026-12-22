@@ -39,6 +39,29 @@ jobs:
       - run: python -m unittest discover -s tests -t . -v
       - run: python -m vca demo
 
+  installer:
+    name: instalador
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar y actualizar desde /root, como quien entra en su servidor
+        run: |
+          sudo --login bash "$GITHUB_WORKSPACE/deploy/install.sh"
+          sudo --login bash "$GITHUB_WORKSPACE/deploy/install.sh"
+          sudo --login vca --version
+      - name: Sin configurar, el servicio se queda parado y dice qué falta
+        run: |
+          sudo systemd-analyze verify /etc/systemd/system/vertice-content-agent.service
+          sudo systemctl start vertice-content-agent
+          timeout 60 bash -c 'while systemctl is-active --quiet vertice-content-agent; do sleep 1; done'
+          systemctl show --property=SubState,ExecMainStatus vertice-content-agent | tee estado
+          grep -q SubState=failed estado
+          grep -q ExecMainStatus=2 estado
+          sudo journalctl --unit=vertice-content-agent --no-pager | grep "Faltan variables"
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
