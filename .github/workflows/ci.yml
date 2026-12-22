@@ -16,12 +16,13 @@ concurrency:
 
 jobs:
   tests:
+    name: Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         os: [ubuntu-latest]
         include:
           - python: "3.9"        # la de AlmaLinux 9; para Ubuntu 26.04 (ubuntu-latest) ya no la publican
@@ -33,6 +34,28 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends php-cli
+      - name: PHP, para leer los registros de una web Laravel
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends php-cli
       - run: python -m unittest discover -s tests -t . -v
-      - run: bash -n deploy/install.sh
+      - run: python -m vca demo
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: "pip install --only-binary :all: ruff==0.17.6 mypy==2.4.1 shellcheck-py==0.11.0.1"
+      - run: ruff check .
+      - run: mypy
+      - run: shellcheck deploy/install.sh
+      - name: Instalado como paquete también funciona
+        run: |
+          pip install .
+          cd "$(mktemp -d)"
+          vca --version
+          vca demo > /dev/null

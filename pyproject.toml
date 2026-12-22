@@ -1,10 +1,64 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "vertice-content-agent"
-version = "0.2.0"
-description = "Blog content agent: researches Search Console and Google autocomplete, drafts articles with Claude Code, opens PRs after approval on Telegram and learns from the results"
+description = "Blog content agent: finds topics in Search Console and Google autocomplete, drafts them with Claude Code, opens a PR after your approval on Telegram and learns from the results"
 readme = "README.md"
 requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Miguel Martínez" }]
+keywords = ["seo", "blog", "content", "claude", "claude-code", "telegram-bot", "search-console", "ai-agent"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: No Input/Output (Daemon)",
+    "Natural Language :: Spanish",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Internet :: WWW/HTTP :: Dynamic Content :: Content Management System",
+]
 dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+vca = "vca.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/miguelmartt/vertice-content-agent"
+Changelog = "https://github.com/miguelmartt/vertice-content-agent/blob/main/CHANGELOG.md"
+Issues = "https://github.com/miguelmartt/vertice-content-agent/issues"
+
+[tool.setuptools.packages.find]
+include = ["vca*"]
 
 [tool.setuptools.package-data]
 vca = ["prompts/*.md"]
+
+[tool.setuptools.dynamic]
+version = { attr = "vca.__version__" }
+
+# Only used in CI: the agent has no dependencies.
+[tool.ruff]
+line-length = 140
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "C4", "SIM", "S", "RUF"]
+ignore = [
+    "E501",                          # prompts, cards and sample texts read better in one line
+    "RUF001", "RUF002", "RUF003",    # Spanish text uses « », ×, –…
+    "RUF012",
+    "S310", "S603", "S607",          # every URL is built here and no command goes through a shell
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"vca/db.py" = ["S608"]               # column names come from the code; values are always parameters
+
+[tool.mypy]
+files = ["vca"]
+python_version = "3.10"
+platform = "linux"
+strict = true
