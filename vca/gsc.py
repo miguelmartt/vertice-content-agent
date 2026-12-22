@@ -20,11 +20,13 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from . import http
 
-TOKEN_URL = "https://oauth2.googleapis.com/token"
+TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 API = "https://searchconsole.googleapis.com"
 SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
 MAX_ROWS_PER_CALL = 25000
+EXPIRED = ("Google ya no acepta el permiso de Search Console: genera otro con «python -m vca gsc-auth» y cámbialo en "
+           "VCA_GSC_REFRESH_TOKEN.")
 
 
 class SearchConsole:
@@ -41,16 +43,20 @@ class SearchConsole:
         with self._lock:
             if self._token and time.time() < self._expires:
                 return self._token
-            payload = http.request_json(
-                "POST",
-                TOKEN_URL,
-                data={
-                    "client_id": self.client_id,
-                    "client_secret": self.client_secret,
-                    "refresh_token": self.refresh_token,
-                    "grant_type": "refresh_token",
-                },
-            )
+            try:
+                payload = http.request_json(
+                    "POST",
+                    TOKEN_URL,
+                    data={
+                        "client_id": self.client_id,
+                        "client_secret": self.client_secret,
+                        "refresh_token": self.refresh_token,
+                        "grant_type": "refresh_token",
+                    },
+                )
+            except http.HttpError as exc:
+                raise http.HttpError(exc.status, exc.body, TOKEN_URL,
+                                     hint=EXPIRED if exc.status in (400, 401) else "") from None
             self._token = payload["access_token"]
             self._expires = time.time() + int(payload.get("expires_in", 3600)) - 120
             return self._token
@@ -148,7 +154,7 @@ def authorize(client_id: str, client_secret: str, open_browser: bool = True, tim
     received: Dict[str, str] = {}
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 (nombre impuesto por http.server)
+        def do_GET(self) -> None:
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             received.update({k: v[0] for k, v in query.items()})
             self.send_response(200)
@@ -203,4 +209,4 @@ def authorize(client_id: str, client_secret: str, open_browser: bool = True, tim
     token = payload.get("refresh_token")
     if not token:
         raise RuntimeError("Google no ha devuelto refresh token; revoca el acceso de la app y repite.")
-    return token
+    return str(token)

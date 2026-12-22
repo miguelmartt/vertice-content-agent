@@ -10,15 +10,15 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Container, Dict, Iterable, List, Optional, Set, Tuple
 
 from . import learning
-from .site import SiteData
+from .signals import low_ctr, page_path
+from .sites import SiteData
 from .suggest import Suggestion
 from .util import jaccard, normalize, tokens
 
 INTENT_PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
-    ("local", re.compile(r"\b(murcia|cartagena|lorca|molina de segura|alicante|region de murcia)\b")),
     ("commercial", re.compile(
         r"\b(precio|precios|cuanto cuesta|coste|presupuesto|contratar|agencia|freelance|desarrollador|"
         r"consultor|consultoria|empresa|empresas|pyme|pymes|a medida|servicio|servicios)\b")),
@@ -26,10 +26,13 @@ INTENT_PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
 ]
 
 
-def classify_intent(keyword: str) -> str:
-    norm = normalize(keyword)
+def classify_intent(keyword: str, areas: Iterable[str] = ()) -> str:
+    """`areas` son las zonas en las que trabaja el dueño: solo esas cuentan como búsqueda local."""
+    norm = f" {normalize(keyword)} "
+    if any(f" {normalize(area)} " in norm for area in areas if normalize(area)):
+        return "local"
     for intent, pattern in INTENT_PATTERNS:
-        if pattern.search(f" {norm} "):
+        if pattern.search(norm):
             return intent
     return "informational"
 
@@ -92,15 +95,15 @@ def seeds_from(site: SiteData, gsc: Dict[str, Candidate], extra: Iterable[str], 
     return unique[:limit]
 
 
-def _post_tokens(post: Dict[str, Any]) -> set:
+def _post_tokens(post: Dict[str, Any]) -> Set[str]:
     return tokens(" ".join([post["title"], post.get("excerpt", ""), post["slug"].replace("-", " ")]))
 
 
-def coverage(cand: Candidate, site: SiteData, site_url: str) -> str:
+def coverage(cand: Candidate, site: SiteData) -> str:
     """Artículo que ya cubre la palabra clave: por la página de Search Console o por solapamiento de términos."""
-    prefix = f"{site_url}/blog/"
-    if cand.page.startswith(prefix) and cand.position and cand.position <= 20:
-        return cand.page[len(prefix):].strip("/")
+    ranking = site.slug_at(page_path(cand.page)) if cand.page else ""
+    if ranking and cand.position and cand.position <= 20:
+        return ranking
     kw = tokens(cand.keyword)
     best, best_slug = 0.0, ""
     for post in site.posts:
@@ -124,7 +127,7 @@ def match_service(keyword: str, site: SiteData) -> str:
     return best_slug if best >= 2 or (best == 1 and len(kw) == 1) else ""
 
 
-def features(c: Candidate) -> Dict[str, float]:
+def features(c: Candidate, falling: bool = False) -> Dict[str, float]:
     position = c.position or 0.0
     if 4 <= position <= 20:
         opportunity = 1.0
@@ -140,6 +143,8 @@ def features(c: Candidate) -> Dict[str, float]:
         "suggest_rank": round(1 - (c.suggest_rank - 1) / 10, 4) if c.suggest_rank and c.suggest_rank <= 10 else 0.0,
         "service_fit": 1.0 if c.service else 0.0,
         "uncovered": 0.0 if c.covered_by else 1.0,
+        "ctr_gap": 1.0 if low_ctr(c.impressions, c.clicks, c.position) else 0.0,
+        "falling": 1.0 if falling else 0.0,
         "local": 1.0 if c.intent == "local" else 0.0,
         "commercial": 1.0 if c.intent == "commercial" else 0.0,
         "comparison": 1.0 if c.intent == "comparison" else 0.0,
@@ -155,10 +160,12 @@ def build_candidates(
     gsc_rows: List[Dict[str, Any]],
     suggestions: Dict[str, Suggestion],
     site: SiteData,
-    site_url: str,
     weights: Dict[str, float],
     prefs: Dict[Tuple[str, str], Tuple[int, int]],
+    areas: Iterable[str] = (),
+    falling: Container[str] = (),
 ) -> List[Candidate]:
+    """Las palabras clave con sus señales, de mayor a menor puntuación. `falling`: rutas que pierden impresiones."""
     cands = aggregate_gsc(gsc_rows)
     for key, s in suggestions.items():
         cand = cands.setdefault(key, Candidate(keyword=s.keyword))
@@ -168,10 +175,10 @@ def build_candidates(
     for cand in cands.values():
         if is_noise(cand.keyword):
             continue
-        cand.intent = classify_intent(cand.keyword)
-        cand.covered_by = coverage(cand, site, site_url)
+        cand.intent = classify_intent(cand.keyword, areas)
+        cand.covered_by = coverage(cand, site)
         cand.service = match_service(cand.keyword, site)
-        cand.features = features(cand)
+        cand.features = features(cand, falling=bool(cand.page) and page_path(cand.page) in falling)
         kind = "improve" if cand.covered_by else "new"
         category = (site.post(cand.covered_by) or {}).get("category", "")
         cand.score = learning.score(weights, prefs, cand.features,

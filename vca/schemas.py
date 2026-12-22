@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
-from .render import BLOCK_TYPES, CODE_LANGUAGES
+from .drafts import BLOCK_TYPES, KEEP
 
 PROMPTS = Path(__file__).parent / "prompts"
 
@@ -15,7 +15,7 @@ INTENTS = ["informational", "commercial", "comparison", "local"]
 
 
 def load_prompt(name: str, **values: str) -> str:
-    """Prompt de sistema con {{brand}}, {{site_url}}, {{owner}} y {{author}} rellenados."""
+    """Prompt de sistema con sus huecos ({{brand}}, {{site_url}}, {{owner}}, {{author}}…) rellenados."""
     text = (PROMPTS / f"{name}.md").read_text(encoding="utf-8")
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
@@ -54,7 +54,19 @@ def plan(categories: List[str]) -> Dict[str, Any]:
     }
 
 
-def draft(categories: List[str]) -> Dict[str, Any]:
+def draft(categories: List[str], languages: Iterable[str], keep: bool = False) -> Dict[str, Any]:
+    """`keep` añade el bloque que coloca un fragmento conservado del artículo original."""
+    block: Dict[str, Any] = {
+        "type": {"type": "string", "enum": sorted(BLOCK_TYPES | ({KEEP} if keep else set()))},
+        "text": STR,
+        "items": STR_LIST,
+        "language": {"type": "string", "enum": sorted(languages)},
+        "code": STR,
+        "headers": STR_LIST,
+        "rows": {"type": "array", "items": STR_LIST},
+    }
+    if keep:
+        block["id"] = STR
     return {
         "type": "object",
         "properties": {
@@ -66,22 +78,7 @@ def draft(categories: List[str]) -> Dict[str, Any]:
             "cta": STR,
             "category": {"type": "string", "enum": list(categories)},
             "intro": STR,
-            "blocks": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "type": {"type": "string", "enum": sorted(BLOCK_TYPES)},
-                        "text": STR,
-                        "items": STR_LIST,
-                        "language": {"type": "string", "enum": sorted(CODE_LANGUAGES)},
-                        "code": STR,
-                        "headers": STR_LIST,
-                        "rows": {"type": "array", "items": STR_LIST},
-                    },
-                    "required": ["type"],
-                },
-            },
+            "blocks": {"type": "array", "items": {"type": "object", "properties": block, "required": ["type"]}},
             "needs_input": STR_LIST,
         },
         "required": ["headline", "seoTitle", "description", "excerpt", "keywords", "cta", "category",

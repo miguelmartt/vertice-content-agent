@@ -81,3 +81,16 @@ def is_due(s: Schedule, now: datetime, last_run: Optional[datetime]) -> bool:
     if last_run is None:
         return False  # la primera vez solo se registra; así un reinicio no dispara nada atrasado
     return last_due(s, now) > last_run
+
+
+def next_due(s: Schedule, now: datetime) -> datetime:
+    """Próximo momento programado después de `now` (no aplica a intervalos)."""
+    if s.kind != "monthly":
+        return last_due(s, now) + timedelta(days=1 if s.kind == "daily" else 7)
+    year, month = now.year, now.month
+    while True:
+        day = min(s.day, calendar.monthrange(year, month)[1])
+        candidate = now.replace(year=year, month=month, day=day, hour=s.hour, minute=s.minute, second=0, microsecond=0)
+        if candidate > now:
+            return candidate
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)

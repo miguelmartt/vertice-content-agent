@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import string
 import time
 import urllib.error
 import urllib.parse
@@ -12,7 +14,6 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 USER_AGENT = "vertice-content-agent (+https://github.com/miguelmartt/vertice-content-agent)"
 RETRY_STATUS = {429, 500, 502, 503, 504}
-
 
 SECRET_PATTERNS = [
     (re.compile(r"bot\d+:[A-Za-z0-9_-]+"), "bot***"),
@@ -45,14 +46,31 @@ _opener = urllib.request.build_opener(_NoAuthOnRedirect)
 
 
 class HttpError(Exception):
-    def __init__(self, status: int, body: str, url: str):
+    def __init__(self, status: int, body: str, url: str, hint: str = ""):
         self.status = status
         self.body = body
         self.url = redact(url.split("?", 1)[0])
-        super().__init__(f"HTTP {status} en {self.url}: {redact(body[:300])}")
+        super().__init__(f"{hint + ' ' if hint else ''}HTTP {status} en {self.url}: {redact(body[:300])}")
+
+    @property
+    def transient(self) -> bool:
+        """Sin conexión (0), demasiadas peticiones o fallo del servidor: merece otro intento más tarde."""
+        return self.status in (0, 408, 425, 429) or self.status >= 500
 
 
-def request(
+def ascii_url(url: str) -> str:
+    """La dirección con las tildes, eñes y espacios de la ruta codificados, como hace un navegador."""
+    parts = urllib.parse.urlsplit(url)
+    encoded = {name: urllib.parse.quote(getattr(parts, name), safe=string.punctuation) for name in ("path", "query")}
+    return urllib.parse.urlunsplit(parts._replace(**encoded))
+
+
+def request(method: str, url: str, **kwargs: Any) -> Tuple[int, bytes]:
+    status, body, _ = exchange(method, url, **kwargs)
+    return status, body
+
+
+def exchange(
     method: str,
     url: str,
     *,
@@ -64,9 +82,11 @@ def request(
     timeout: float = 30,
     retries: int = 2,
     backoff: float = 2.0,
-) -> Tuple[int, bytes]:
+) -> Tuple[int, bytes, Mapping[str, str]]:
+    """Estado, cuerpo y cabeceras de la respuesta."""
     if params:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+    url = ascii_url(url)
     hdrs: Dict[str, str] = {"User-Agent": USER_AGENT}
     hdrs.update(headers or {})
     if json_body is not None:
@@ -79,24 +99,23 @@ def request(
     attempt = 0
     while True:
         req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+        delay = backoff * (2 ** attempt)
         try:
-            with _opener.open(req, timeout=timeout) as resp:
-                return resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            payload = exc.read().decode("utf-8", errors="replace")
-            if exc.code in RETRY_STATUS and attempt < retries:
+            try:
+                with _opener.open(req, timeout=timeout) as resp:
+                    return resp.status, resp.read(), resp.headers
+            except urllib.error.HTTPError as exc:
+                with exc:  # el error lleva dentro la respuesta: se lee y se cierra
+                    error = HttpError(exc.code, exc.read().decode("utf-8", errors="replace"), url)
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
-                delay = float(retry_after) if retry_after and retry_after.isdigit() else backoff * (2 ** attempt)
-                time.sleep(min(delay, 60))
-                attempt += 1
-                continue
-            raise HttpError(exc.code, payload, url) from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
-            if attempt < retries:
-                time.sleep(backoff * (2 ** attempt))
-                attempt += 1
-                continue
-            raise HttpError(0, str(getattr(exc, "reason", exc)), url) from None
+                if retry_after and retry_after.isdigit():
+                    delay = float(retry_after)
+        except (OSError, http.client.HTTPException) as exc:  # sin conexión, o cortada antes de acabar la respuesta
+            error = HttpError(0, str(getattr(exc, "reason", exc)), url)
+        if attempt >= retries or error.status not in RETRY_STATUS | {0}:
+            raise error
+        time.sleep(min(delay, 60))
+        attempt += 1
 
 
 def request_json(method: str, url: str, **kwargs: Any) -> Any:

@@ -1,8 +1,8 @@
 """Cómo aprende el agente.
 
 1. Cada palabra clave candidata tiene unas señales (features) entre 0 y 1:
-   impresiones en Search Console, oportunidad de posición, demanda en el
-   autocompletado, encaje con un servicio, intención, etc.
+   impresiones en Search Console, oportunidad de posición, poco CTR, caída de
+   impresiones, demanda en el autocompletado, encaje con un servicio, etc.
 2. La puntuación es la suma ponderada de esas señales, multiplicada por las
    preferencias del dueño (lo que aprueba y lo que descarta, por categoría,
    intención y tipo de propuesta).
@@ -27,6 +27,8 @@ DEFAULT_WEIGHTS: Dict[str, float] = {
     "suggest_rank": 0.10,
     "service_fit": 0.15,
     "uncovered": 0.05,
+    "ctr_gap": 0.15,
+    "falling": 0.10,
     "local": 0.05,
     "commercial": 0.10,
     "comparison": 0.05,

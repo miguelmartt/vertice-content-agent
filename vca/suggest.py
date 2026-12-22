@@ -18,7 +18,7 @@ from .util import normalize
 URL = "https://suggestqueries.google.com/complete/search"
 
 PREFIXES = ("", "qué es", "cómo")
-SUFFIXES = ("precio", "para empresas", "murcia", "vs", "ejemplos")
+SUFFIXES = ("precio", "para empresas", "vs", "ejemplos")
 
 
 @dataclass
@@ -74,11 +74,12 @@ class Suggest:
         except (ValueError, IndexError):
             return []
 
-    def expand(self, seeds: Iterable[str]) -> Dict[str, Suggestion]:
+    def expand(self, seeds: Iterable[str], extra_suffixes: Iterable[str] = ()) -> Dict[str, Suggestion]:
         """Sugerencias para cada semilla con sus modificadores, agregadas por palabra clave normalizada."""
         found: Dict[str, Suggestion] = {}
+        suffixes = (*SUFFIXES, *extra_suffixes)
         for seed in seeds:
-            queries = [f"{p} {seed}".strip() for p in PREFIXES] + [f"{seed} {s}" for s in SUFFIXES]
+            queries = [f"{p} {seed}".strip() for p in PREFIXES] + [f"{seed} {s}" for s in suffixes]
             for query in queries:
                 for rank, text in enumerate(self.suggestions(query), start=1):
                     key = normalize(text)

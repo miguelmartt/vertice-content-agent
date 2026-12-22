@@ -8,4 +8,4 @@ Escribe una memoria de 3 a 8 puntos que sirva para planificar mejor:
 2. Qué prefiere {{owner}} y qué rechaza, según sus decisiones y comentarios.
 3. Qué cambiarías en los próximos planes.
 
-Usa solo los datos que recibes. Con pocos datos, dilo y no generalices. Castellano de España, directo y sin humo.
+Usa solo los datos que recibes. Con pocos datos, dilo y no generalices: un artículo que va bien no demuestra nada sobre su categoría. Castellano de España, directo y sin humo.

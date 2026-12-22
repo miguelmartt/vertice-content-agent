@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
+import re
 import secrets
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -25,7 +27,14 @@ def keyboard(rows: Sequence[Sequence[Button]]) -> Dict[str, Any]:
 
 
 class TelegramError(Exception):
-    pass
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
+
+
+def plain(text: str) -> str:
+    """El mensaje sin etiquetas, para cuando Telegram no entiende el HTML."""
+    return html.unescape(re.sub(r"</?(?:b|i|a|code)\b[^>]*>", "", text))
 
 
 class Telegram:
@@ -45,8 +54,11 @@ class Telegram:
             else:
                 _, raw = http.request("POST", url, json_body=payload or {}, timeout=timeout)
         except http.HttpError as exc:
-            raise TelegramError(str(exc)) from None
-        data = json.loads(raw.decode("utf-8"))
+            raise TelegramError(str(exc), transient=exc.transient) from None
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise TelegramError("Telegram ha respondido algo que no es JSON", transient=True) from None
         if not data.get("ok"):
             raise TelegramError(data.get("description", "respuesta no válida de Telegram"))
         return data.get("result")
@@ -67,28 +79,32 @@ class Telegram:
             }
             if buttons and i == len(parts) - 1:
                 payload["reply_markup"] = keyboard(buttons)
-            message_id = self.call("sendMessage", payload)["message_id"]
+            try:
+                message_id = self.call("sendMessage", payload)["message_id"]
+            except TelegramError as exc:
+                if "parse entities" not in str(exc):
+                    raise
+                # Mejor sin negritas que perder el aviso: pasa si el corte de un texto largo parte una etiqueta.
+                payload.update(text=plain(part))
+                del payload["parse_mode"]
+                message_id = self.call("sendMessage", payload)["message_id"]
         return message_id
 
     def edit_buttons(self, message_id: Optional[int], buttons: Optional[Sequence[Sequence[Button]]] = None) -> None:
         if self.dry_run or not message_id:
             return
-        try:
+        with contextlib.suppress(TelegramError):  # el mensaje puede ser antiguo o no haber cambiado
             self.call("editMessageReplyMarkup", {
                 "chat_id": self.chat_id,
                 "message_id": message_id,
                 "reply_markup": keyboard(buttons or []),
             })
-        except TelegramError:
-            pass  # el mensaje puede ser antiguo o no haber cambiado
 
     def answer(self, callback_id: str, text: str = "") -> None:
         if self.dry_run:
             return
-        try:
+        with contextlib.suppress(TelegramError):
             self.call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:190]})
-        except TelegramError:
-            pass
 
     def send_document(self, filename: str, content: bytes, caption: str = "") -> None:
         if self.dry_run:
@@ -122,5 +138,10 @@ class Telegram:
             payload["offset"] = offset
         return self.call("getUpdates", payload, timeout=timeout + 15) or []
 
+    def set_commands(self, commands: Sequence[Tuple[str, str]]) -> None:
+        """Menú de órdenes que enseña Telegram al escribir «/»."""
+        if not self.dry_run:
+            self.call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands]})
+
     def me(self) -> Dict[str, Any]:
-        return self.call("getMe")
+        return dict(self.call("getMe") or {})

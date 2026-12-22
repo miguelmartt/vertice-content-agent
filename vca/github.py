@@ -6,6 +6,7 @@ Contents y Pull requests en escritura y Actions y Commit statuses en lectura.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import http
@@ -20,18 +21,16 @@ class GitHub:
         self.repo = repo
         self.owner = repo.split("/", 1)[0]
 
+    def _headers(self) -> Dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
     def _call(self, method: str, path: str, body: Any = None, params: Optional[Dict[str, Any]] = None) -> Any:
-        return http.request_json(
-            method,
-            f"{API}/repos/{self.repo}{path}",
-            json_body=body,
-            params=params,
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
+        return http.request_json(method, f"{API}/repos/{self.repo}{path}", json_body=body, params=params,
+                                 headers=self._headers())
 
     def find_pr(self, branch: str) -> Optional[Dict[str, Any]]:
         prs = self._call("GET", "/pulls", params={"head": f"{self.owner}:{branch}", "state": "open"})
@@ -46,7 +45,7 @@ class GitHub:
         return pr["number"], pr["html_url"]
 
     def head_sha(self, ref: str) -> str:
-        return self._call("GET", f"/commits/{ref}")["sha"]
+        return str(self._call("GET", f"/commits/{ref}")["sha"])
 
     def checks(self, sha: str) -> Dict[str, Any]:
         """Estado de CI de un commit: total, pendientes, fallidos y si está todo verde.
@@ -78,11 +77,17 @@ class GitHub:
         return {"total": total, "pending": pending, "failed": failed, "ok": total > 0 and not pending and not failed,
                 "source": source}
 
-    def merge(self, number: int, title: str, sha: str) -> str:
+    def pr(self, number: int) -> Dict[str, Any]:
+        """Estado de un PR: abierto, fusionado (y cuándo) y el último commit de su rama."""
+        data = self._call("GET", f"/pulls/{number}")
+        return {"open": data.get("state") == "open", "merged": bool(data.get("merged_at")),
+                "merged_at": data.get("merged_at"), "head_sha": (data.get("head") or {}).get("sha", "")}
+
+    def merge(self, number: int, title: str, sha: str, method: str = "merge") -> str:
         """Fusiona solo si la cabeza del PR sigue siendo `sha`, el commit cuya CI se ha comprobado."""
         result = self._call("PUT", f"/pulls/{number}/merge",
-                            {"merge_method": "merge", "commit_title": title, "sha": sha})
-        return result.get("sha", "")
+                            {"merge_method": method, "commit_title": title, "sha": sha})
+        return str((result or {}).get("sha", ""))
 
     def close(self, number: int) -> None:
         self._call("PATCH", f"/pulls/{number}", {"state": "closed"})
@@ -95,10 +100,13 @@ class GitHub:
                 raise
 
     def repo_info(self) -> Dict[str, Any]:
-        return http.request_json(
-            "GET", f"{API}/repos/{self.repo}",
-            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json"},
-        )
+        return dict(self._call("GET", ""))
+
+    def token_expires(self) -> Optional[date]:
+        """Cuándo caduca el token, o None si no tiene fecha."""
+        _, _, headers = http.exchange("GET", f"{API}/repos/{self.repo}", headers=self._headers())
+        value = headers.get("github-authentication-token-expiration") or ""
+        return date.fromisoformat(value[:10]) if value else None
 
 
 def failed_summary(names: List[str]) -> str:

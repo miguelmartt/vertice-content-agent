@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+# Esquema de la 0.2.0. No se toca: lo que cambia después va en MIGRATIONS.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -121,7 +123,46 @@ CREATE TABLE IF NOT EXISTS events (
 );
 """
 
-JSON_FIELDS = {"keywords", "outline", "features", "feedback", "draft"}
+# Cambios de esquema en orden. PRAGMA user_version guarda cuántos lleva aplicados cada base de datos.
+MIGRATIONS: Tuple[Tuple[str, ...], ...] = (
+    (  # 1 · 0.3.0
+        "ALTER TABLE proposals ADD COLUMN page TEXT",
+        "ALTER TABLE proposals ADD COLUMN probe TEXT",
+        "ALTER TABLE proposals ADD COLUMN notes TEXT",
+        "ALTER TABLE proposals ADD COLUMN reminded_at TEXT",
+        "ALTER TABLE proposals ADD COLUMN rebuilds INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE proposals ADD COLUMN commits TEXT",
+        "ALTER TABLE proposals ADD COLUMN manual INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE proposals ADD COLUMN source TEXT",
+        "ALTER TABLE proposals ADD COLUMN frame TEXT",
+        """CREATE TABLE tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            action TEXT NOT NULL,
+            args TEXT NOT NULL,
+            label TEXT NOT NULL,
+            not_before REAL NOT NULL,
+            started REAL,
+            attempts INTEGER NOT NULL DEFAULT 0
+        )""",
+        """CREATE TABLE outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TEXT NOT NULL,
+            text TEXT NOT NULL,
+            buttons TEXT,
+            filename TEXT,
+            content BLOB
+        )""",
+        """CREATE TABLE index_status (
+            page TEXT PRIMARY KEY,
+            checked TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            coverage TEXT,
+            last_crawl TEXT
+        )""",
+    ),
+)
+
+JSON_FIELDS = {"keywords", "outline", "features", "feedback", "draft", "probe", "notes", "commits"}
 
 # Estados de una propuesta, en orden de vida.
 STATUSES = (
@@ -129,7 +170,7 @@ STATUSES = (
     "approved",    # aprobada, en cola para redactar
     "drafting",    # redactando
     "review",      # borrador y PR listos, esperando decisión
-    "publishing",  # rama actualizada, esperando a CI para fusionar
+    "publishing",  # aprobado el borrador: se pone la rama al día, se espera a CI y se fusiona
     "merged",      # fusionado en main, esperando al despliegue
     "live",        # visible en producción, en medición
     "measured",    # medición final hecha
@@ -139,6 +180,11 @@ STATUSES = (
     "failed",      # error; se puede reintentar
 )
 OPEN_STATUSES = ("proposed", "approved", "drafting", "review", "publishing", "failed")
+
+# Cuánto se guarda de lo que crece solo.
+KEEP_SNAPSHOTS = 12
+KEEP_EVENT_DAYS = 180
+KEEP_LLM_DAYS = 400
 
 
 class DB:
@@ -157,9 +203,68 @@ class DB:
             self._local.conn = conn
         return conn
 
+    def close(self) -> None:
+        """Cierra la conexión de este hilo."""
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.path.parent / "backups"
+
     def init(self) -> None:
-        self.conn().executescript(SCHEMA)
-        self.conn().commit()
+        """Crea las tablas que falten y aplica las migraciones pendientes, con copia previa si ya había datos."""
+        conn = self.conn()
+        existing = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'proposals'").fetchone()
+        conn.executescript(SCHEMA)
+        conn.commit()
+        if self.version() >= len(MIGRATIONS):
+            return
+        if existing:
+            self.backup(self.backup_dir / f"antes-de-migrar-v{self.version()}.sqlite3")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # Otro proceso (el servicio, la línea de órdenes) puede haber migrado mientras se esperaba el bloqueo.
+            for number, statements in enumerate(MIGRATIONS[self.version():], start=self.version() + 1):
+                for sql in statements:
+                    conn.execute(sql)
+                conn.execute(f"PRAGMA user_version = {number}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+    def version(self) -> int:
+        return int(self.conn().execute("PRAGMA user_version").fetchone()[0])
+
+    def backup(self, path: Path) -> Path:
+        """Copia consistente aunque el servicio esté escribiendo (API de copia de SQLite)."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(path.name + ".tmp")
+        target = sqlite3.connect(str(partial))
+        try:
+            self.conn().backup(target)
+        finally:
+            target.close()
+        os.chmod(partial, 0o600)
+        os.replace(partial, path)
+        return path
+
+    def rotate_backups(self, keep: int) -> None:
+        """Deja solo las últimas copias diarias; las de antes de migrar no se tocan."""
+        for old in sorted(self.backup_dir.glob("vca-*.sqlite3"))[:-keep]:
+            old.unlink()
+
+    def prune(self, today: datetime) -> None:
+        """Borra lo que crece sin parar y ya no se consulta."""
+        self.execute(
+            "DELETE FROM gsc_rows WHERE snapshot NOT IN "
+            "(SELECT DISTINCT snapshot FROM gsc_rows ORDER BY snapshot DESC LIMIT ?)", (KEEP_SNAPSHOTS,))
+        for table, days in (("events", KEEP_EVENT_DAYS), ("llm_calls", KEEP_LLM_DAYS)):
+            limit = (today.date() - timedelta(days=days)).isoformat()
+            self.execute(f"DELETE FROM {table} WHERE substr(at, 1, 10) < ?", (limit,))
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Cursor:
         conn = self.conn()
@@ -221,12 +326,19 @@ class DB:
         data.setdefault("status", "proposed")
         cols = ", ".join(data)
         marks = ", ".join("?" for _ in data)
-        return int(self.execute(f"INSERT INTO proposals ({cols}) VALUES ({marks})", list(data.values())).lastrowid)
+        cur = self.execute(f"INSERT INTO proposals ({cols}) VALUES ({marks})", list(data.values()))
+        return int(cur.lastrowid or 0)
 
-    def update_proposal(self, pid: int, at: datetime, **fields: Any) -> None:
+    def update_proposal(self, pid: int, at: datetime, only_in: str = "", **fields: Any) -> bool:
+        """Con `only_in`, solo si está en ese estado. Devuelve si la ha cambiado."""
         data = self._encode({**fields, "updated": at.isoformat()})
         sets = ", ".join(f"{k} = ?" for k in data)
-        self.execute(f"UPDATE proposals SET {sets} WHERE id = ?", [*data.values(), pid])
+        where, params = ("id = ? AND status = ?", [pid, only_in]) if only_in else ("id = ?", [pid])
+        return self.execute(f"UPDATE proposals SET {sets} WHERE {where}", [*data.values(), *params]).rowcount > 0
+
+    def mark_reminded(self, pid: int, at: datetime) -> None:
+        """Sin tocar `updated`, que dice desde cuándo está la propuesta como está."""
+        self.execute("UPDATE proposals SET reminded_at = ? WHERE id = ?", (at.isoformat(), pid))
 
     def proposal(self, pid: int) -> Optional[Dict[str, Any]]:
         row = self.one("SELECT * FROM proposals WHERE id = ?", (pid,))
@@ -239,6 +351,10 @@ class DB:
         else:
             rows = self.query("SELECT * FROM proposals ORDER BY id")
         return [self._decode(r) for r in rows]
+
+    def knows_commit(self, sha: str) -> bool:
+        """Si el commit es del agente o ya lo ha tenido en cuenta en alguna propuesta."""
+        return self.one("SELECT 1 FROM proposals WHERE head_sha = ? OR commits LIKE ? LIMIT 1", (sha, f'%"{sha}"%')) is not None
 
     def recent_decisions(self, limit: int = 20) -> List[Dict[str, Any]]:
         rows = self.query(
@@ -342,6 +458,35 @@ class DB:
         row = self.one("SELECT memo FROM insights ORDER BY id DESC LIMIT 1")
         return json.loads(row["memo"]) if row else []
 
+    # --- indexación en Google -----------------------------------------------
+
+    def save_index(self, page: str, at: datetime, verdict: str, coverage: str, last_crawl: str) -> None:
+        self.execute(
+            "INSERT OR REPLACE INTO index_status (page, checked, verdict, coverage, last_crawl) VALUES (?, ?, ?, ?, ?)",
+            (page, at.isoformat(), verdict, coverage, last_crawl),
+        )
+
+    def index_status(self) -> Dict[str, Dict[str, Any]]:
+        return {r["page"]: r for r in self.query("SELECT * FROM index_status")}
+
+    # --- avisos pendientes de enviar ------------------------------------------
+
+    def outbox_add(self, at: datetime, text: str, buttons: Any = None,
+                   filename: Optional[str] = None, content: Optional[bytes] = None) -> None:
+        self.execute(
+            "INSERT INTO outbox (at, text, buttons, filename, content) VALUES (?, ?, ?, ?, ?)",
+            (at.isoformat(), text, json.dumps(buttons, ensure_ascii=False) if buttons else None, filename, content),
+        )
+
+    def outbox(self) -> List[Dict[str, Any]]:
+        rows = self.query("SELECT * FROM outbox ORDER BY id")
+        for row in rows:
+            row["buttons"] = json.loads(row["buttons"]) if row["buttons"] else None
+        return rows
+
+    def outbox_remove(self, message_id: int) -> None:
+        self.execute("DELETE FROM outbox WHERE id = ?", (message_id,))
+
     # --- uso de la IA -------------------------------------------------------
 
     def log_llm(self, at: datetime, task: str, ok: bool, duration_ms: int,
@@ -354,6 +499,12 @@ class DB:
     def llm_calls_on(self, day_iso: str) -> int:
         row = self.one("SELECT COUNT(*) AS n FROM llm_calls WHERE substr(at, 1, 10) = ?", (day_iso,))
         return int(row["n"]) if row else 0
+
+    def llm_usage(self, since_iso: str) -> Dict[str, Any]:
+        """Llamadas y coste equivalente en la API desde un día (con la suscripción no se paga aparte)."""
+        row = self.one("SELECT COUNT(*) AS calls, SUM(cost_usd) AS cost FROM llm_calls WHERE substr(at, 1, 10) >= ?",
+                       (since_iso,)) or {}
+        return {"calls": int(row.get("calls") or 0), "cost": float(row.get("cost") or 0.0)}
 
     # --- trabajos programados ----------------------------------------------
 
