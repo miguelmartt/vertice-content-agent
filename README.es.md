@@ -150,7 +150,7 @@ vca check --claude                       # opcional: una llamada real a Claude
 journalctl -u vertice-content-agent -f
 ```
 
-El instalador crea el usuario de sistema `vca`, copia el código a `/opt/vertice-content-agent`, guarda el estado en `/var/lib/vertice-content-agent` (SQLite y su clon de la web) y deja el servicio aislado. No arranca hasta que `vca check` pasa. Está probado en AlmaLinux 9; debería servir cualquier distribución con systemd y Python 3.9 o superior.
+El instalador crea el usuario de sistema `vca`, copia el código a `/opt/vertice-content-agent`, guarda el estado en `/var/lib/vertice-content-agent` (SQLite y su clon de la web) y deja el servicio aislado. No arranca hasta que `vca check` pasa. Si después cambias la configuración, lanza `systemctl restart vertice-content-agent`: si falta algo, el servicio se para y el registro dice qué. Está probado en AlmaLinux 9; debería servir cualquier distribución con systemd y Python 3.9 o superior.
 
 Para probar sin abrir PR, pon `VCA_DRY_RUN=1`: Telegram funciona, pero no sube ramas.
 

@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.1] - 2026-12-22
+
+Small fixes found while reviewing the code this agent shares with [vertice-linkedin-agent](https://github.com/miguelmartt/vertice-linkedin-agent). To upgrade, `git pull` and run `deploy/install.sh` again. If you come from 0.2.0 or earlier, read the notes of 0.3.0 first: on Laravel sites it fixes a critical vulnerability.
+
+### Fixed
+
+- If GitHub opened the PR but its answer got lost on the way, the agent said that publishing the draft had failed. Now it finds the PR and carries on.
+- A job scheduled between 02:00 and 02:59 ran every thirty seconds for half an hour the night the clocks go forward, and twice the night they go back. No default schedule falls in that hour.
+- A compressed sitemap, saved as `.gz` or sent that way by the server, was read as empty, so its pages couldn't be linked from the articles.
+
+### Changed
+
+- If a setting is missing or wrong, the service stops and says which one in the log, instead of starting again every thirty seconds forever. Once it's fixed, start it with `systemctl restart vertice-content-agent`.
+
+### Security
+
+- Everything that goes to the log is redacted, tracebacks included. Before, only the error messages that the agent writes itself were.
+- Telegram tokens are also redacted when they appear on their own, without the `bot` that precedes them in URLs.
+- `.gitignore` covers copies of the configuration, such as `.env.local`, and other usual names for credentials.
+
 ## [0.3.0] - 2026-12-22
 
 The agent is no longer only for Laravel: it now writes to Markdown blogs too. And it survives restarts, network failures and changes you make by hand on GitHub, any of which could leave an article stuck.
