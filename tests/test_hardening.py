@@ -1,6 +1,9 @@
 """Secretos y entorno: lo que no debe salir de donde está."""
 
+import io
+import logging
 import os
+import sys
 import tempfile
 import unittest
 import urllib.request
@@ -8,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from vca import http
+from vca.__main__ import setup_logging
 from vca.config import REQUIRED, load_env_file
 from vca.llm import claude_env
 from vca.util import child_env
@@ -59,10 +63,31 @@ class RedactTest(unittest.TestCase):
     def test_known_token_formats_are_hidden(self):
         text = ("https://api.telegram.org/bot123456:AAH-abc_def/getMe github_pat_11ABCDEF_xyz "
                 "ghp_abcdefghijklmnopqrstuvwxyz0123456789 sk-ant-oat01-abc-def Bearer abc.def "
-                "1//0gAbcdefghijklmnopqrstuvwxyz GOCSPX-abcdef")
+                "1//0gAbcdefghijklmnopqrstuvwxyz GOCSPX-abcdef VCA_TELEGRAM_TOKEN=123456789:" + "Zz" * 17 + "Z")
         out = http.redact(text)
-        for secret in ("AAH-abc_def", "11ABCDEF", "ghp_", "oat01", "abc.def", "1//0g", "GOCSPX"):
+        for secret in ("AAH-abc_def", "11ABCDEF", "ghp_", "oat01", "abc.def", "1//0g", "GOCSPX", "ZzZz"):
             self.assertNotIn(secret, out)
+        self.assertEqual(http.redact("Hoy a las 10:30, 12345678: nada"), "Hoy a las 10:30, 12345678: nada")
+
+    def test_the_log_hides_them_too_even_in_a_traceback(self):
+        out, root = io.StringIO(), logging.getLogger()
+        with mock.patch.object(sys, "stdout", out), mock.patch.object(root, "handlers", []), mock.patch.object(root, "level", 0):
+            setup_logging()
+            logging.getLogger("vca").warning("clave %s", "ghp_abcdefghijklmnopqrstuvwxyz0123456789")
+            try:
+                raise RuntimeError("claude ha salido con CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abc-def")
+            except RuntimeError:
+                logging.getLogger("vca").exception("Error en redactar")
+        self.assertIn("RuntimeError: claude ha salido con CLAUDE_CODE_OAUTH_TOKEN=***", out.getvalue())
+        self.assertNotIn("ghp_", out.getvalue())
+
+
+class ServiceUnitTest(unittest.TestCase):
+    def test_a_wrong_configuration_does_not_restart_it_forever(self):
+        """`vca run` sale con 2 si falta algo (CommandsTest): systemd tiene que dejarlo parado."""
+        unit = (Path(__file__).resolve().parent.parent / "deploy" / "vertice-content-agent.service").read_text(encoding="utf-8")
+        self.assertIn("Restart=on-failure\n", unit)
+        self.assertIn("\nRestartPreventExitStatus=2\n", unit)
 
 
 class RedirectTest(unittest.TestCase):

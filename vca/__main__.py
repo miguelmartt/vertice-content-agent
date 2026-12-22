@@ -28,11 +28,20 @@ if TYPE_CHECKING:
     from .app import App
 
 
+class SafeFormatter(logging.Formatter):
+    """Tapa los secretos de todo lo que va al registro, también los de la traza de un error."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return http.redact(super().format(record))
+
+
 def setup_logging() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stdout)
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(SafeFormatter("%(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 
 def cmd_run(cfg: Config) -> int:

@@ -10,13 +10,16 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 USER_AGENT = "vertice-content-agent (+https://github.com/miguelmartt/vertice-content-agent)"
 RETRY_STATUS = {429, 500, 502, 503, 504}
+MAX_UNPACKED = 50_000_000  # lo que puede medir un sitemap
 
 SECRET_PATTERNS = [
     (re.compile(r"bot\d+:[A-Za-z0-9_-]+"), "bot***"),
+    (re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{35}"), "***"),
     (re.compile(r"(?i)(bearer|token|basic)\s+[A-Za-z0-9._~+/=-]+"), r"\1 ***"),
     (re.compile(r"github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]+"), "***"),
     (re.compile(r"sk-ant-[A-Za-z0-9_-]+"), "***"),
@@ -65,6 +68,16 @@ def ascii_url(url: str) -> str:
     return urllib.parse.urlunsplit(parts._replace(**encoded))
 
 
+def unpacked(body: bytes) -> bytes:
+    """El cuerpo sin comprimir: hay servidores que mandan gzip sin pedírselo, y sitemaps guardados en `.gz`."""
+    if body[:2] != b"\x1f\x8b":
+        return body
+    try:
+        return zlib.decompressobj(wbits=31).decompress(body, MAX_UNPACKED)
+    except zlib.error:
+        return body
+
+
 def request(method: str, url: str, **kwargs: Any) -> Tuple[int, bytes]:
     status, body, _ = exchange(method, url, **kwargs)
     return status, body
@@ -103,7 +116,7 @@ def exchange(
         try:
             try:
                 with _opener.open(req, timeout=timeout) as resp:
-                    return resp.status, resp.read(), resp.headers
+                    return resp.status, unpacked(resp.read()), resp.headers
             except urllib.error.HTTPError as exc:
                 with exc:  # el error lleva dentro la respuesta: se lee y se cierra
                     error = HttpError(exc.code, exc.read().decode("utf-8", errors="replace"), url)

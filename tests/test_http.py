@@ -1,5 +1,6 @@
 """Red: reintentos, errores sin secretos, Telegram y Search Console. Contra un servidor local, sin salir a internet."""
 
+import gzip
 import json
 import threading
 import unittest
@@ -86,6 +87,14 @@ class RequestTest(ServerCase):
         with self.assertRaises(HttpError) as caught:
             http.request("GET", self.url, retries=0)
         self.assertTrue(caught.exception.transient)
+
+    def test_compressed_answers_are_unpacked(self):
+        page = b"<loc>https://ana.es/servicios</loc>"
+        self.answers((200, gzip.compress(page), {"Content-Encoding": "gzip"}), (200, gzip.compress(page)), (200, page),
+                     (200, b"\x1f\x8bno es gzip"))
+        self.assertEqual([http.request("GET", self.url)[1] for _ in range(4)], [page, page, page, b"\x1f\x8bno es gzip"])
+        with mock.patch.object(http, "MAX_UNPACKED", 1000):
+            self.assertEqual(len(http.unpacked(gzip.compress(b"a" * 10_000_000))), 1000)
 
     def test_accents_in_the_path_are_encoded_like_a_browser_does(self):
         self.assertEqual(http.ascii_url("https://a.es/posts/año nuevo/?q=ñ&b=%20"), "https://a.es/posts/a%C3%B1o%20nuevo/?q=%C3%B1&b=%20")
