@@ -95,6 +95,15 @@ class PullRequestTest(unittest.TestCase):
             self.assertEqual(self.gh.open_pr("contenido/x", "main", "Título", "Texto"), (7, "u"))
         self.assertEqual(self.calls[1], ("PATCH", "/pulls/7", {"title": "Título", "body": "Texto"}))
 
+    def test_a_pr_whose_answer_got_lost_is_found(self):
+        exists = HttpError(422, "A pull request already exists for ana:contenido/x.", "u")
+        with self.api([], exists, [{"number": 7, "html_url": "u"}]):
+            self.assertEqual(self.gh.open_pr("contenido/x", "main", "Título", "Texto"), (7, "u"))
+        for error, *rest in ((HttpError(422, "No commits between main and contenido/x", "u"), []), (HttpError(403, "", "u"),)):
+            with self.api([], error, *rest), self.assertRaises(HttpError) as caught:
+                self.gh.open_pr("contenido/x", "main", "Título", "Texto")
+            self.assertIs(caught.exception, error)
+
     def test_state_of_a_pr_merged_by_hand(self):
         with self.api({"state": "closed", "merged_at": "2026-11-09T14:04:00Z", "head": {"sha": "abc"}}):
             self.assertEqual(self.gh.pr(70), {"open": False, "merged": True, "merged_at": "2026-11-09T14:04:00Z", "head_sha": "abc"})

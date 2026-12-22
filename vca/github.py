@@ -41,7 +41,13 @@ class GitHub:
         if existing:
             self._call("PATCH", f"/pulls/{existing['number']}", {"title": title, "body": body})
             return existing["number"], existing["html_url"]
-        pr = self._call("POST", "/pulls", {"title": title, "head": branch, "base": base, "body": body})
+        try:
+            pr = self._call("POST", "/pulls", {"title": title, "head": branch, "base": base, "body": body})
+        except http.HttpError as exc:
+            # Si lo abrió pero la respuesta se perdió, al repetirlo GitHub contesta que ya existe.
+            pr = self.find_pr(branch) if exc.status == 422 else None
+            if not pr:
+                raise
         return pr["number"], pr["html_url"]
 
     def head_sha(self, ref: str) -> str:

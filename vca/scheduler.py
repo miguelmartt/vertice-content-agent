@@ -12,7 +12,7 @@ from __future__ import annotations
 import calendar
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 WEEKDAYS = {
@@ -55,20 +55,29 @@ def parse(spec: str) -> Schedule:
     raise ScheduleError(f"Programación no válida: {spec!r}")
 
 
+def _utc(moment: datetime) -> datetime:
+    """Para comparar: entre dos horas de la misma zona, Python mira el reloj y no el momento real."""
+    return moment.astimezone(timezone.utc)
+
+
 def last_due(s: Schedule, now: datetime) -> datetime:
-    """Último momento programado igual o anterior a `now` (no aplica a intervalos)."""
-    at = now.replace(hour=s.hour, minute=s.minute, second=0, microsecond=0)
+    """Último momento programado igual o anterior a `now` (no aplica a intervalos).
+
+    La noche en que se atrasa el reloj hay dos 02:30 y cuenta la primera (`fold=0`). La noche en que se adelanta
+    no hay ninguna y toca a las 03:30, que es cuando habrían sido.
+    """
+    at = now.replace(hour=s.hour, minute=s.minute, second=0, microsecond=0, fold=0)
     if s.kind == "daily":
-        return at if at <= now else at - timedelta(days=1)
+        return at if _utc(at) <= _utc(now) else at - timedelta(days=1)
     if s.kind == "weekly":
         at -= timedelta(days=(now.weekday() - s.weekday) % 7)
-        return at if at <= now else at - timedelta(days=7)
+        return at if _utc(at) <= _utc(now) else at - timedelta(days=7)
     if s.kind == "monthly":
         year, month = now.year, now.month
         for _ in range(2):
             day = min(s.day, calendar.monthrange(year, month)[1])
             candidate = at.replace(year=year, month=month, day=day)
-            if candidate <= now:
+            if _utc(candidate) <= _utc(now):
                 return candidate
             year, month = (year - 1, 12) if month == 1 else (year, month - 1)
         return candidate
@@ -80,7 +89,7 @@ def is_due(s: Schedule, now: datetime, last_run: Optional[datetime]) -> bool:
         return last_run is None or now - last_run >= timedelta(minutes=s.minutes)
     if last_run is None:
         return False  # la primera vez solo se registra; así un reinicio no dispara nada atrasado
-    return last_due(s, now) > last_run
+    return _utc(last_due(s, now)) > _utc(last_run)
 
 
 def next_due(s: Schedule, now: datetime) -> datetime:

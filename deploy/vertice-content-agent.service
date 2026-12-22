@@ -18,6 +18,8 @@ WorkingDirectory=/opt/vertice-content-agent
 ExecStart=/usr/bin/python3 -m vca run
 Restart=on-failure
 RestartSec=30
+# 2 = falta algo en la configuración: reintentarlo no lo arregla.
+RestartPreventExitStatus=2
 TimeoutStopSec=30
 UMask=0077
 
