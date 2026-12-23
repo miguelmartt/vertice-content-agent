@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.3] - 2026-12-23
+
+The agent had only been tried on real Laravel sites. This time it went through its whole cycle on sites built with Astro, Hugo, Jekyll and Eleventy, and these are the faults that came out. If your site is Laravel, nothing changes for you.
+
+### Security
+
+- On Eleventy sites that use the official syntax highlighting plugin, as the official blog starter does, HTML inside a `text` code block came alive on the page instead of being shown. The plugin doesn't escape that language. Those blocks are now written as `plaintext`, which it does escape. If you publish on such a site, update, and change `text` to `plaintext` in the code blocks of the articles the agent has written.
+
+### Fixed
+
+- Hugo: links to addresses with several parameters (`?id=1&page=2`) lost all but the first one. It happens with 0.172.0 and not with 0.145.0.
+- Jekyll: the agent didn't know that categories are part of the address of a post, so it looked for the articles in the wrong place, linked to pages that don't exist and never took a new article as published. If you had set `VCA_POST_URL` because of this, it still works.
+- Jekyll: a command with a pipe inside a table showed a backslash that wasn't there, and a row with only dashes disappeared.
+- Eleventy and other sites with `VCA_SITE_TYPE=markdown`: code with `{#`, as in `${#files[@]}`, stopped the whole site from building if it runs Nunjucks on its Markdown, as the official blog starter does. A draft that contains it is now sent back.
+
+### Added
+
+- `{categories}` in `VCA_POST_URL`: all the categories of a post, in lower case and separated by slashes, the way Jekyll writes them.
+
 ## [0.3.2] - 2026-12-22
 
 ### Fixed
