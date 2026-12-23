@@ -231,9 +231,9 @@ Las variables obligatorias están en [`.env.example`](.env.example). Estas son o
 
 El agente trata como no fiable todo lo que escribe la IA y todo lo que lee de Google: un texto puede intentar colarse en el artículo. Por eso:
 
-- **La IA no escribe HTML, Blade ni Markdown.** Devuelve bloques que el agente convierte al formato de tu web, y todo lo que un motor de plantillas, MDX o un shortcode podría interpretar se guarda como entidad HTML. El lector ve lo mismo. Al final, una comprobación rechaza el borrador si queda algo de esa sintaxis en el texto.
+- **La IA no escribe HTML ni Blade.** Devuelve bloques, con negritas, código y enlaces como único formato del texto, y el agente los convierte al de tu web. Todo lo que un motor de plantillas, MDX o un shortcode podría interpretar se guarda como entidad HTML. El lector ve lo mismo. Al final, una comprobación rechaza el borrador si queda algo de esa sintaxis en el texto.
 - **Claude no tiene herramientas**: sin acceso a archivos, a la red ni a comandos, en una carpeta vacía y solo con su token.
-- **Cada proceso recibe lo mínimo.** PHP y git no ven los tokens del agente. Claude no recibe nunca una clave de API, así que siempre usa tu suscripción.
+- **Cada proceso recibe lo mínimo.** PHP no ve ningún token y git solo recibe el de GitHub, que necesita para subir la rama. Claude no recibe nunca una clave de API, así que siempre usa tu suscripción.
 - **Solo tú** puedes usar el bot: tu usuario, en tu chat privado con él.
 - **Nada se fusiona sin ti.** Cada botón «Publicar» va ligado a su borrador, y la fusión solo se hace sobre el commit cuya CI ha pasado.
 - **Servicio aislado con systemd**: solo escribe en su carpeta de estado, no puede ejecutar nada de ella salvo Claude Code y no puede modificar ese binario.

@@ -231,9 +231,9 @@ The required ones are in [`.env.example`](.env.example). These are optional:
 
 The agent treats everything the model writes and everything it reads from Google as untrusted: a piece of text could try to sneak into the article. So:
 
-- **The model never writes HTML, Blade or Markdown.** It returns content blocks that the agent turns into your site's format, with everything that a template engine, MDX or a shortcode could interpret stored as HTML entities. Readers see the same thing. A final check rejects the draft if any of that syntax is left in the text.
+- **The model never writes HTML or Blade.** It returns content blocks, with nothing but bold, inline code and links in the text, and the agent turns them into your site's format, with everything that a template engine, MDX or a shortcode could interpret stored as HTML entities. Readers see the same thing. A final check rejects the draft if any of that syntax is left in the text.
 - **Claude has no tools**: no file, network or shell access, in an empty folder and with only its own token.
-- **Each process gets the minimum.** PHP and git never see the agent's tokens. Claude never receives an API key, so it always uses your subscription.
+- **Each process gets the minimum.** PHP never sees a token, and git only gets the GitHub one, which it needs to push the branch. Claude never receives an API key, so it always uses your subscription.
 - **Only you** can use the bot: your user, in your private chat with it.
 - **Nothing is merged without you.** Each "Publish" button is tied to its draft, and the merge only happens on the commit whose CI passed.
 - **A sandboxed systemd service**: it can only write to its state folder, can't execute anything from it except Claude Code, and can't modify that binary.
