@@ -85,9 +85,11 @@ Pon en `VCA_SITE_TYPE` el formato que usas:
 |---|---|---|
 | `astro` | `src/content/blog/{slug}.md` | `/blog/{slug}/` |
 | `hugo` | `content/posts/{slug}.md` | `/posts/{slug}/` |
-| `jekyll` | `_posts/{date}-{slug}.md` | `/{year}/{month}/{day}/{slug}.html` |
+| `jekyll` | `_posts/{date}-{slug}.md` | `/{categories}/{year}/{month}/{day}/{slug}.html` |
 | `markdown` (Eleventy, Next…) | `content/blog/{slug}.md` | `/blog/{slug}/` |
 | `laravel` (por defecto) | `app/Support/Blog.php` y `resources/views/blog/{slug}.blade.php` | `/blog/{slug}` |
+
+Astro, Hugo, Jekyll y Eleventy están probados construyendo webs de verdad (Astro 7.4, Hugo 0.172, Jekyll 4.4 y Eleventy 3.1). Next, no.
 
 Si tu web en Markdown no sigue esos valores:
 
@@ -95,14 +97,14 @@ Si tu web en Markdown no sigue esos valores:
 |---|---|---|
 | `VCA_CONTENT_DIR` | Carpeta de los artículos, con sus subcarpetas | `src/content/articulos` |
 | `VCA_CONTENT_FILE` | Nombre de archivo de los artículos nuevos | `{slug}/index.md` |
-| `VCA_POST_URL` | Patrón de URL: `{slug}`, `{date}`, `{year}`, `{month}`, `{day}`, `{category}` | `/articulos/{slug}/` |
+| `VCA_POST_URL` | Patrón de URL: `{slug}`, `{date}`, `{year}`, `{month}`, `{day}`, `{category}` o `{categories}` (todas, como las escribe Jekyll) | `/articulos/{slug}/` |
 | `VCA_FRONT_MATTER` | Clave del front matter de cada campo: `title`, `description`, `date`, `modified`, `category`, `excerpt`, `keywords` | `date=fecha,category=tags` |
 | `VCA_FRONT_MATTER_EXTRA` | Claves fijas de los artículos nuevos, en JSON | `{"author": "Ana"}` |
 | `VCA_CATEGORIES` | Categorías permitidas. Por defecto, las que ya usan tus artículos | `Negocio,DevOps` |
 
-Lee front matter en YAML y en TOML y conserva las claves y los comentarios que no conoce. Al mejorar un artículo, lo que no sabe escribir se queda como estaba: imágenes, elementos incrustados, componentes, shortcodes, diagramas, avisos, bloques de fórmulas y código con título o líneas marcadas. Si el texto lleva algo que se rompería al reescribirlo, como notas al pie, HTML o fórmulas entre las palabras, listas de tareas o expresiones de plantilla, no mejora ese artículo y te dice por qué.
+Lee front matter en YAML y en TOML y conserva las claves y los comentarios que no conoce. Al mejorar un artículo, lo que no sabe escribir se queda como estaba: imágenes, elementos incrustados, componentes, shortcodes, diagramas, avisos, bloques de fórmulas y código con título o líneas marcadas. Si el texto lleva algo que se rompería al reescribirlo, como notas al pie, HTML o fórmulas entre las palabras, listas de tareas o expresiones de plantilla, no mejora ese artículo. Si se lo pides, te dice por qué.
 
-El resto se vuelve a escribir en Markdown sencillo, así que un artículo mejorado pierde las cursivas, las líneas separadoras y la alineación de las tablas, y las listas anidadas quedan en un solo nivel. Lo ves en el PR antes de publicar.
+El resto se vuelve a escribir en Markdown sencillo, así que un artículo mejorado pierde las cursivas, las líneas separadoras y la alineación de las tablas, y las listas anidadas quedan en un solo nivel. En Jekyll, el código que lleve una tubería dentro de una tabla pasa a texto normal. Lo ves en el PR antes de publicar.
 
 Las webs en Markdown no tienen una lista de servicios, así que descríbelos en un archivo `vca.json` en la raíz del repositorio de la web. Es opcional, pero el plan y el informe mensual mejoran mucho con él:
 

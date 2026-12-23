@@ -38,7 +38,8 @@ def markdown_preset(cfg: Config) -> Preset:
         try:
             fill(pattern, "slug", "2026-01-01")
         except (KeyError, IndexError, ValueError):
-            raise ConfigError(f"{name}: solo valen {{slug}}, {{date}}, {{year}}, {{month}}, {{day}} y {{category}}") from None
+            raise ConfigError(f"{name}: solo valen {{slug}}, {{date}}, {{year}}, {{month}}, {{day}}, "
+                              "{category} y {categories}") from None
         if "{slug}" not in pattern:
             raise ConfigError(f"{name} tiene que llevar {{slug}}")
     if not preset.post_url.startswith("/"):

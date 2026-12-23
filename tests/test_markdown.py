@@ -78,11 +78,10 @@ class FrontMatterTest(unittest.TestCase):
 
 class RenderTest(unittest.TestCase):
     def test_nothing_from_the_model_is_interpreted(self):
-        site = markdown_site(".")
         data = _data()
-        for payload in PAYLOADS:
+        for site, payload in ((markdown_site(".", name), payload) for name in ("markdown", "jekyll") for payload in PAYLOADS):
             value = drafts.clean({**good_draft(), "intro": payload, "blocks": every_block(payload)})
-            body = markdown.render_body(value, links())
+            body = markdown.render_body(value, links(), site.preset.jekyll)
             prose = markdown.strip_code(body)
             self.assertNotRegex(prose, r"[<{}]", payload)
             self.assertNotRegex(prose, r"(?m)^(?:import|export|:::|===|\+\+\+|---)", payload)
@@ -90,9 +89,9 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(site.check({**value, "headline": "Título"}, data), [], payload)
 
     def test_what_is_written_is_read_back(self):
-        for payload in ("a < b & c {x} * _y_ | z", *PAYLOADS):
+        for jekyll, payload in ((jekyll, payload) for jekyll in (False, True) for payload in ("a < b & c {x} * _y_ | z", *PAYLOADS)):
             value = drafts.clean({**good_draft(), "blocks": every_block(payload)})
-            written = markdown.render_body(value, links())
+            written = markdown.render_body(value, links(), jekyll)
             for mdx in (False, True):  # lo que escribe el agente siempre se puede volver a mejorar
                 self.assertEqual(markdown.read_body(written, mdx)[0].unsupported, [], payload)
             article = markdown.read_body(written)[0]
@@ -115,6 +114,22 @@ class RenderTest(unittest.TestCase):
             "Hola\n\n1. uno\n2. dos\n\n````html\n```\n{{ x }}\n```\n````\n\n| a | b |\n| --- | --- |\n| `x\\|y` | [z](/blog/uno/#p) |\n\n"
             "![x](y.png)\n\n> Ojo\n"))
 
+    def test_plain_text_code_is_not_called_text(self):
+        # El resaltador oficial de Eleventy pone en la página, tal cual, lo que lleve un bloque «text».
+        out = markdown.render_body({"intro": "Hola", "blocks": [{"type": "code", "language": "text", "code": "Copia del <día>"}]}, links())
+        self.assertEqual(out, "Hola\n\n```plaintext\nCopia del <día>\n```\n")
+        self.assertEqual(markdown.read_body(out)[0].kept, [])  # y se puede volver a mejorar
+
+    def test_tables_in_jekyll(self):
+        # kramdown enseña la barra que protege una tubería dentro del código y se salta las filas que solo llevan guiones.
+        block = {"type": "table", "headers": ["Qué", "Orden"], "rows": [["**Procesos**", "`ps aux | grep nginx`"], ["-", "--"], ["=", ":"], ["", "a-b"]]}
+        rows = [markdown.render_body({"intro": "Hola", "blocks": [block]}, links(), jekyll).split("\n")[4:-1] for jekyll in (False, True)]
+        self.assertEqual(rows[0], ["| **Procesos** | `ps aux \\| grep nginx` |", "| - | -- |", "| = | : |", "|  | a-b |"])
+        self.assertEqual(rows[1], ["| **Procesos** | ps aux &#124; grep nginx |", "| &#45; | &#45;&#45; |", "| &#61; | &#58; |", "|  | a-b |"])
+        # Como texto, la tipografía cambiaría «--» por una raya y las comillas por otras: copiado, no funcionaría.
+        self.assertEqual(markdown.inline("`ls --all | grep 'a.b'`", links(), cell=True, jekyll=True),
+                         "ls &#45;&#45;all &#124; grep &#39;a&#46;b&#39;")
+
     def test_code_never_leaves_the_cell_of_a_table(self):
         # Con un acento grave de más, la barra partía el código en dos celdas y el HTML de dentro quedaba vivo.
         image = "<img src=x onerror=alert(1)>"
@@ -136,7 +151,7 @@ class RenderTest(unittest.TestCase):
         for text, expected in (
             ("Mira https://e.com/mi_guia_v2.", "Mira [https://e.com/mi\\_guia\\_v2](https://e.com/mi_guia_v2)."),
             ("(https://e.com/a_(b)) y https://e.com/a_b), fin", "([https://e.com/a\\_(b)](https://e.com/a_%28b%29)) y [https://e.com/a\\_b](https://e.com/a_b)), fin"),
-            ("https://e.com/?a=1&b=2", "[https://e.com/?a=1&amp;b=2](https://e.com/?a=1&amp;b=2)"),
+            ("https://e.com/?a=1&b=2", "[https://e.com/?a=1&amp;b=2](https://e.com/?a=1&b=2)"),
             ("¡Ojo!https://e.com/a_b", "¡Ojo&#33;[https://e.com/a\\_b](https://e.com/a_b)"),
             ("https://e.com/guia sin nada que proteger", "https://e.com/guia sin nada que proteger"),
             ("http://localhost:8000/a_b y www.e.com/a_b", "http&#58;//localhost:8000/a\\_b y www&#46;e.com/a\\_b"),
@@ -154,12 +169,19 @@ class RenderTest(unittest.TestCase):
     def test_links_never_change_the_syntax(self):
         self.assertEqual(markdown.inline("¡Mira![aquí](https://a.example/x.png)", links()), "¡Mira&#33;[aquí](https://a.example/x.png)")
         out = markdown.inline("[a](https://es.wikipedia.org/wiki/Laravel_(framework)?a=1&b={x}) [b](javascript:alert(1))", links())
-        self.assertEqual(out, "[a](https://es.wikipedia.org/wiki/Laravel_%28framework%29?a=1&amp;b=%7Bx%7D) b")
-        self.assertEqual(markdown.inline("[a](/servicios/web?a=1&b={{x}}#p(1))", links()), "[a](/servicios/web/?a=1&amp;b=%7B%7Bx%7D%7D#p%281%29)")
+        self.assertEqual(out, "[a](https://es.wikipedia.org/wiki/Laravel_%28framework%29?a=1&b=%7Bx%7D) b")
+        self.assertEqual(markdown.inline("[a](/servicios/web?a=1&b={{x}}#p(1))", links()), "[a](/servicios/web/?a=1&b=%7B%7Bx%7D%7D#p%281%29)")
+
+    def test_the_parameters_of_a_link_reach_the_page(self):
+        # Hugo no deshace la entidad de una dirección: con &amp; el enlace perdía todos los parámetros menos el primero.
+        url = "https://www.boe.es/buscar/act.php?id=BOE-A-2018-16673&p=20230509&tn=1#a13"
+        self.assertEqual(markdown.inline(f"[el BOE]({url})", links()), f"[el BOE]({url})")
+        self.assertEqual(markdown.safe_url("https://e.com/?a=1&copy=2&lt;3&#35;4"), "https://e.com/?a=1&copy=2&amp;lt;3&amp;#35;4")
 
     def test_templates_inside_code_depend_on_the_generator(self):
         for name, code, valid in (("jekyll", "{{ x }}", False), ("jekyll", "{% raw %}", False), ("astro", "{{ x }}", True),
-                                  ("hugo", "{{ .Title }}", True), ("hugo", '{{< x >}}', False), ("markdown", "`{{ x }}`", False)):
+                                  ("hugo", "{{ .Title }}", True), ("hugo", '{{< x >}}', False), ("markdown", "`{{ x }}`", False),
+                                  ("markdown", "echo ${#copias[@]}", False), ("jekyll", "echo ${#copias[@]}", True)):
             raw = good_draft()
             raw["blocks"].append({"type": "code", "language": "text", "code": code})
             errors = markdown_site(".", name).check(drafts.clean(raw), _data())
@@ -368,11 +390,34 @@ class MarkdownSiteTest(unittest.TestCase):
         self.write("_posts/2026-01-02-uno.md", POST.format(title="Uno", extra="layout: post\ncategories: [Negocio]\n", body="Hola"))
         site = markdown_site(self.tmp, "jekyll")
         data = site.load()
-        self.assertEqual((data.posts[0]["date"], data.posts[0]["path"]), ("2026-01-02", "/2026/01/02/uno.html"))
+        self.assertEqual((data.posts[0]["date"], data.posts[0]["path"]), ("2026-01-02", "/negocio/2026/01/02/uno.html"))
         paths = site.write_article("nuevo", self.value, self.entry(), "new", data)
         self.assertEqual(paths, ["_posts/2026-11-02-nuevo.md"])
         self.assertIn('layout: "post"', self.read(paths[0]))
-        self.assertEqual(site.article_path("nuevo", "2026-11-02"), "/2026/11/02/nuevo.html")
+        self.assertEqual(site.article_path("nuevo", "2026-11-02", self.value["category"]), site.path_of("nuevo"))
+
+    def test_jekyll_puts_the_categories_in_the_address(self):
+        for extra, category, folder in (
+                ("categories: [Bases de datos, IA, ia]\n", "Bases de datos", "/bases%20de%20datos/ia"), ("categories: Negocio\n", "Negocio", "/negocio"),
+                ("categories: negocio facturas\n", "negocio", "/negocio/facturas"),  # para Jekyll, un texto son varias
+                ("category: Bases de datos\n", "", "/bases%20de%20datos"), ("categories: [IA]\ncategory: Año nuevo\n", "IA", "/ia/a%C3%B1o%20nuevo"),
+                ("categories:\n", "", ""), ("tags: [ia]\n", "", "")):
+            self.write("_posts/2026-01-02-uno.md", POST.format(title="Uno", extra=extra, body="Hola"))
+            post = markdown_site(self.tmp, "jekyll").load().posts[0]
+            self.assertEqual((post["category"], post["path"]), (category, f"{folder}/2026/01/02/uno.html"), extra)
+
+    def test_jekyll_only_counts_the_category_that_is_written(self):
+        # Si los artículos no usan categorías, el nuevo tampoco la lleva. Recién arrancado, sin haber leído la web, lo mismo.
+        for extra, options, expected in (
+                ("categories: [IA]\n", {}, "/bases%20de%20datos/2026/11/02/nuevo.html"), ("tags: [ia]\n", {}, "/2026/11/02/nuevo.html"),
+                ("tags: [ia]\n", {"configured": ["category"]}, "/bases%20de%20datos/2026/11/02/nuevo.html")):
+            self.write("_posts/2026-01-02-uno.md", POST.format(title="Uno", extra=extra, body="Hola"))
+            self.assertEqual(markdown_site(self.tmp, "jekyll", **options).article_path("nuevo", "2026-11-02", "Bases de datos"), expected, extra)
+        site = markdown_site(self.tmp, "jekyll", configured=["category"])
+        site.preset = replace(site.preset, fields={**site.preset.fields, "category": "tags"})
+        self.assertEqual(site.article_path("nuevo", "2026-11-02", "Bases de datos"), "/2026/11/02/nuevo.html")
+        shutil.rmtree(self.tmp / "_posts")
+        self.assertEqual(markdown_site(self.tmp, "jekyll").article_path("nuevo", "2026-11-02", "IA"), "/2026/11/02/nuevo.html")
 
     def test_profile_sitemap_and_categories(self):
         self.write("content/blog/uno.md", POST.format(title="Uno", extra="date: 2026-01-01\ncategory: Sistemas\n", body="Hola"))
@@ -394,6 +439,7 @@ class MarkdownSiteTest(unittest.TestCase):
         self.assertEqual(data.slug_at("/bases-de-datos/año-nuevo"), "año-nuevo")
         self.assertEqual(markdown.inline("[a](/bases-de-datos/año-nuevo)", site.links(data)), "[a](/bases-de-datos/a%C3%B1o-nuevo/)")
         self.assertEqual(site.article_path("tres", "2026-01-02", "IA & ML"), "/ia-ml/tres/")
+        self.assertEqual(site.article_path("tres", "2026-01-02"), "/tres/")
 
     def test_wrong_profile_is_explained(self):
         self.write("content/blog/uno.md", POST.format(title="Uno", extra="", body="Hola"))

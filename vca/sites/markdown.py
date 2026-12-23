@@ -28,8 +28,9 @@ EXTENSIONS = (".md", ".mdx", ".markdown")
 DATE_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
 DATE_FORMATS = ("%Y/%m/%d", "%b %d %Y", "%b %d, %Y", "%B %d %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y", "%d/%m/%Y")
 
-# Nombre del lenguaje en la cerca de código cuando no coincide con el de Prism.
-FENCE_NAMES = {"markup": "html", "docker": "dockerfile"}
+# Nombre del lenguaje en la cerca de código cuando no vale el de Prism. «text» no se usa: el resaltador oficial de Eleventy
+# pone ese código en la página sin proteger, y el HTML que lleve quedaría vivo.
+FENCE_NAMES = {"markup": "html", "docker": "dockerfile", "text": "plaintext"}
 CODE_LANGUAGES = {
     "php", "bash", "sql", "yaml", "json", "ini", "python", "docker", "javascript", "css", "markup",
     "typescript", "jsx", "tsx", "scss", "graphql", "http", "nginx", "makefile", "go", "rust", "java", "kotlin", "swift",
@@ -46,7 +47,8 @@ class Preset:
     post_url: str
     fields: Mapping[str, str]          # campo del artículo → clave del front matter
     extra: Mapping[str, Any] = field(default_factory=dict)  # claves fijas de los artículos nuevos
-    liquid: bool = False               # procesa {{ }} y {% %} también dentro del código
+    templates: Tuple[str, ...] = ("{{<", "{{%")  # lo que el generador interpreta también dentro del código
+    jekyll: bool = False               # lleva las categorías en la URL, y su Markdown (kramdown) lee las tablas a su manera
 
 
 PRESETS: Dict[str, Preset] = {
@@ -56,16 +58,17 @@ PRESETS: Dict[str, Preset] = {
     "hugo": Preset("content/posts", "{slug}.md", "/posts/{slug}/", {
         "title": "title", "description": "description", "date": "date", "modified": "lastmod",
         "category": "categories", "excerpt": "summary", "keywords": "keywords"}),
-    "jekyll": Preset("_posts", "{date}-{slug}.md", "/{year}/{month}/{day}/{slug}.html", {
+    "jekyll": Preset("_posts", "{date}-{slug}.md", "/{categories}/{year}/{month}/{day}/{slug}.html", {
         "title": "title", "description": "description", "date": "date", "modified": "last_modified_at",
-        "category": "categories", "excerpt": "excerpt"}, {"layout": "post"}, liquid=True),
+        "category": "categories", "excerpt": "excerpt"}, {"layout": "post"}, ("{{", "{%"), jekyll=True),
     "markdown": Preset("content/blog", "{slug}.md", "/blog/{slug}/", {
         "title": "title", "description": "description", "date": "date", "modified": "updated",
-        "category": "category", "excerpt": "excerpt"}, liquid=True),
+        "category": "category", "excerpt": "excerpt"}, templates=("{{", "{%", "{#")),
 }
 # Lo que se escribe siempre; el resto, solo si los artículos que ya hay lo usan o si se pide en VCA_FRONT_MATTER.
 REQUIRED_FIELDS = ("title", "description", "date", "modified")
 LIST_KEYS = {"categories", "tags", "keywords"}
+CATEGORY_KEYS = ("categories", "category")  # las que mira Jekyll para la URL, en este orden
 
 # --- Lo que se reconoce al leer un artículo ---------------------------------------------
 
@@ -160,6 +163,8 @@ SPECIAL_RE = re.compile(r"[&<>{}~|\\`*_\[\]]")
 BLOCK_START_RE = re.compile(r"^(?:#|[-+=:]|\d+[.)]|(?:import|export)\b)")
 UNSAFE_URL_CHARS = {"(": "%28", ")": "%29", "{": "%7B", "}": "%7D", "|": "%7C", "\\": "%5C", "*": "%2A",
                     "[": "%5B", "]": "%5D", "&": "&amp;"}
+# Un & solo se protege si con lo que le sigue parecería una entidad: Hugo no la deshace, y el enlace llevaría a otro sitio.
+UNSAFE_URL_RE = re.compile(r"[(){}|\\*\[\]]|&(?=#?\w+;)")
 # Una dirección escrita sin más: muchos generadores la convierten en enlace leyéndola tal cual, hasta el primer espacio.
 BARE_URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>`\"«»“”]+", re.I)
 AFTER_URL_RE = re.compile(r"[?!.,:;')]*(?:\s|\Z)")  # detrás solo hay puntuación, que se queda fuera del enlace
@@ -175,7 +180,7 @@ def block_text(text: str) -> str:
 
 
 def safe_url(url: str) -> str:
-    return "".join(UNSAFE_URL_CHARS.get(char, char) for char in url)
+    return UNSAFE_URL_RE.sub(lambda m: UNSAFE_URL_CHARS[m.group(0)], url)
 
 
 def heading(text: str) -> str:
@@ -209,9 +214,15 @@ def _add_text(out: List[str], text: str, last: bool) -> None:
     out.append(escape(text[position:]))
 
 
-def _add_code(out: List[str], code: str, cell: bool) -> None:
-    if cell and "\\|" in code:  # no hay una forma de escribirlo que entiendan igual todos: va como texto
-        out.append(escape(code))
+def _entities(signs: str, text: str) -> str:
+    return re.sub(signs, lambda m: f"&#{ord(m.group(0))};", text)
+
+
+def _add_code(out: List[str], code: str, cell: bool, jekyll: bool) -> None:
+    # No hay una forma de escribirlo que entiendan igual todos: va como texto. En Jekyll, ninguna tubería: kramdown enseña la
+    # barra que la protege y, sin ella, el Markdown de GitHub, que también se puede usar ahí, sacaría el resto de la celda.
+    if cell and ("\\|" in code or (jekyll and "|" in code)):
+        out.append(_entities(r"[-.\"']", escape(code)))  # sin que la tipografía cambie «--» por una raya o las comillas por otras
         return
     code = code.replace("|", "\\|") if cell else code  # en una tabla, la barra separa celdas también en el código
     if out and out[-1].endswith("`"):  # pegado a otro trozo de código, los acentos de en medio se verían
@@ -220,12 +231,12 @@ def _add_code(out: List[str], code: str, cell: bool) -> None:
         out.append(f"`{code}`")
 
 
-def inline(text: str, links: Links, cell: bool = False) -> str:
+def inline(text: str, links: Links, cell: bool = False, jekyll: bool = False) -> str:
     def render(nodes: Sequence[Node], label: bool = False, last: bool = True) -> str:
         out: List[str] = []
         for number, node in enumerate(nodes, 1):
             if node.kind == "code":
-                _add_code(out, node.text, cell)
+                _add_code(out, node.text, cell, jekyll)
             elif node.kind == "bold":  # con espacios pegados a los asteriscos no sería negrita: van fuera
                 before, content, after = re.match(r"(\s*)(.*?)(\s*)$", render(node.children, label, False), re.S).groups()  # type: ignore[union-attr]
                 out.append(f"{before}**{content}**{after}" if content else before)
@@ -244,6 +255,12 @@ def inline(text: str, links: Links, cell: bool = False) -> str:
     return render(parse_inline(text))
 
 
+def _cell(text: str, links: Links, jekyll: bool) -> str:
+    """El contenido de una celda. kramdown toma por separador una fila que solo lleve guiones, y no la enseña."""
+    out = inline(text, links, cell=True, jekyll=jekyll)
+    return _entities(r"\S", out) if jekyll and re.fullmatch(r"[-+:= ]+", out) else out
+
+
 def _fence(block: Mapping[str, Any]) -> str:
     longest = max((len(run) for run in re.findall(r"`+", block["code"])), default=0)
     fence = "`" * max(3, longest + 1)
@@ -251,7 +268,7 @@ def _fence(block: Mapping[str, Any]) -> str:
     return f"{fence}{re.sub(r'[^a-z0-9+#-]', '', language)}\n{block['code']}\n{fence}"
 
 
-def render_body(draft: Mapping[str, Any], links: Links) -> str:
+def render_body(draft: Mapping[str, Any], links: Links, jekyll: bool = False) -> str:
     kept = {k["id"]: k["raw"] for k in draft.get("kept") or []}
     chunks = [block_text(inline(draft["intro"], links))]
     for block in draft["blocks"]:
@@ -269,7 +286,7 @@ def render_body(draft: Mapping[str, Any], links: Links) -> str:
             chunks.append(_fence(block))
         elif kind == "table":
             rows = [block["headers"], *block["rows"]]
-            cells = ["| " + " | ".join(inline(c, links, cell=True) for c in row) + " |" for row in rows]
+            cells = ["| " + " | ".join(_cell(c, links, jekyll) for c in row) + " |" for row in rows]
             chunks.append("\n".join([cells[0], "|" + " --- |" * len(block["headers"]), *cells[1:]]))
         elif kind == KEEP and block["id"] in kept:
             chunks.append(kept[block["id"]])
@@ -474,10 +491,12 @@ def first(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
-def fill(pattern: str, slug: str, day: str, category: str = "") -> str:
-    """Rellena {slug}, {date}, {year}, {month}, {day} y {category} en un patrón de ruta."""
+def fill(pattern: str, slug: str, day: str, category: str = "", categories: Iterable[str] = ()) -> str:
+    """Rellena {slug}, {date}, {year}, {month}, {day}, {category} y {categories} en un patrón de ruta."""
     year, month, date = (day or "0000-00-00").split("-")
-    return pattern.format(slug=slug, date=day, year=year, month=month, day=date, category=slugify(category))
+    every = "/".join(dict.fromkeys(name.lower() for name in categories))  # todas y en minúsculas, como las pone Jekyll
+    path = pattern.format(slug=slug, date=day, year=year, month=month, day=date, category=slugify(category), categories=every)
+    return re.sub(r"/{2,}", "/", path)  # sin categoría no queda un hueco
 
 
 class MarkdownSite(Site):
@@ -497,9 +516,9 @@ class MarkdownSite(Site):
         self.used_keys: "Counter[str]" = Counter()
 
     def prompt_rules(self) -> str:
-        code = "{{ ni {%" if self.preset.liquid else "{{< ni {{%"
+        marks = " ni ".join(self.preset.templates)
         return (
-            f"- En el código, tanto en bloques como en línea, no uses nunca {code}: el generador de la web los "
+            f"- En el código, tanto en bloques como en línea, no uses nunca {marks}: el generador de la web los "
             "interpretaría. Si un ejemplo los necesita, descríbelo con palabras.\n"
             "- En headline, seoTitle, description y excerpt no uses nunca <, >, {, } ni comillas dobles rectas: "
             "si hacen falta comillas, usa «»."
@@ -517,6 +536,13 @@ class MarkdownSite(Site):
         """El slug del front matter o, si no lo lleva, el que sale del nombre del archivo."""
         own = first(matter.get("slug")).strip("/").split("/")[-1] if matter else ""
         return own or DATE_PREFIX_RE.sub("", path.parent.name if path.stem == "index" else path.stem)
+
+    def _categories(self, matter: FrontMatter, key: str) -> List[str]:
+        """Las categorías de una clave. En Jekyll, un texto en `categories` son varias, separadas por espacios."""
+        value = matter.get(key) if key else None
+        if isinstance(value, str):
+            value = value.split() if self.preset.jekyll and key == "categories" else [value]
+        return [name for name in value if isinstance(name, str) and name] if isinstance(value, list) else []
 
     def _posts(self) -> List[Dict[str, Any]]:
         """Los artículos publicados, del más nuevo al más antiguo, y de paso las costumbres de su front matter."""
@@ -536,7 +562,8 @@ class MarkdownSite(Site):
             day = iso_date(first(matter.get(fields["date"])) or (prefix.group(1) if prefix else ""))
             slug = self._slug(path, matter)
             own = first(matter.get("permalink")) or first(matter.get("url"))
-            category = first(matter.get(fields.get("category", ""))) if fields.get("category") else ""
+            category = first(self._categories(matter, fields.get("category", "")))
+            every = [name for key in CATEGORY_KEYS for name in self._categories(matter, key)]
             posts.append({
                 "slug": slug,
                 "title": first(matter.get(fields["title"])) or slug,
@@ -544,7 +571,7 @@ class MarkdownSite(Site):
                 "category": category,
                 "date": day,
                 "modified": iso_date(first(matter.get(fields.get("modified", "")))) if fields.get("modified") else "",
-                "path": encode_path(own) if re.match(r"^/[^:]*$", own) else self.article_path(slug, day, category),
+                "path": encode_path(own) if re.match(r"^/[^:]*$", own) else self._path(slug, day, category, every),
                 "file": path.relative_to(self.dir).as_posix(),
             })
         self.delimiter = delimiters.most_common(1)[0][0] if delimiters else "---"
@@ -591,8 +618,14 @@ class MarkdownSite(Site):
         summary = str(item.get("description") or "")
         return {"group": "", "lead": summary, "tagline": summary, "summary_card": summary, "bullets": [], **item}
 
+    def _path(self, slug: str, day: str, category: str, every: Iterable[str]) -> str:
+        return encode_path(fill(self.preset.post_url, slug, day, category, every))
+
     def article_path(self, slug: str, day: str, category: str = "") -> str:
-        return encode_path(fill(self.preset.post_url, slug, day, category))
+        if not self.used_keys and (self.dir / self.preset.content_dir).is_dir():
+            self._posts()  # recién arrancado: hay que ver si esa web usa categorías
+        written = self._wants("category") and self.preset.fields["category"] in CATEGORY_KEYS
+        return self._path(slug, day, category, [category] if category and written else [])
 
     def _post(self, slug: str) -> Dict[str, Any]:
         post = next((p for p in self._posts() if p["slug"] == slug), None)
@@ -666,16 +699,15 @@ class MarkdownSite(Site):
                   for key in METADATA_KEYS if METADATA_RE.search(draft[key])]
         if any(METADATA_RE.search(k) for k in draft["keywords"]):
             errors.append("Las palabras clave no pueden contener <, >, {, } ni comillas dobles rectas")
-        body = render_body(draft, self.links(data, errors))
+        body = render_body(draft, self.links(data, errors), self.preset.jekyll)
         for fragment in draft.get("kept") or []:
             body = body.replace(fragment["raw"], "")  # viene del propio artículo publicado, no de la IA
         prose = strip_code(body)
         if re.search(r"[<{}`]", prose):
             errors.append("Queda HTML o sintaxis de plantilla fuera del código")
-        forbidden = r"\{\{|\{%" if self.preset.liquid else r"\{\{[<%]"
-        if re.search(forbidden, body):
-            errors.append("El código contiene " + ("{{ o {%" if self.preset.liquid else "{{< o {{%")
-                          + ": el generador de la web lo interpretaría")
+        found = [mark for mark in self.preset.templates if mark in body]
+        if found:
+            errors.append(f"El código contiene {' y '.join(found)}: el generador de la web lo interpretaría")
         return errors
 
     def _wants(self, name: str) -> bool:
@@ -696,7 +728,7 @@ class MarkdownSite(Site):
         day = entry["date"]
         path = self.files(slug, kind, day)[0]
         target = self.dir / path
-        body = render_body(draft, self.links(data))
+        body = render_body(draft, self.links(data), self.preset.jekyll)
         modules, title = "", "# …" if self.heading_in_body else ""
         if kind == "new":
             if target.exists():  # un borrador sin publicar, por ejemplo

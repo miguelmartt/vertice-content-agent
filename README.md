@@ -85,9 +85,11 @@ Set `VCA_SITE_TYPE` to your format:
 |---|---|---|
 | `astro` | `src/content/blog/{slug}.md` | `/blog/{slug}/` |
 | `hugo` | `content/posts/{slug}.md` | `/posts/{slug}/` |
-| `jekyll` | `_posts/{date}-{slug}.md` | `/{year}/{month}/{day}/{slug}.html` |
+| `jekyll` | `_posts/{date}-{slug}.md` | `/{categories}/{year}/{month}/{day}/{slug}.html` |
 | `markdown` (Eleventy, Next…) | `content/blog/{slug}.md` | `/blog/{slug}/` |
 | `laravel` (default) | `app/Support/Blog.php` and `resources/views/blog/{slug}.blade.php` | `/blog/{slug}` |
+
+Astro, Hugo, Jekyll and Eleventy have been tried with real builds (Astro 7.4, Hugo 0.172, Jekyll 4.4 and Eleventy 3.1). Next hasn't.
 
 If your Markdown site differs from those defaults:
 
@@ -95,14 +97,14 @@ If your Markdown site differs from those defaults:
 |---|---|---|
 | `VCA_CONTENT_DIR` | Folder with the posts, subfolders included | `src/content/articles` |
 | `VCA_CONTENT_FILE` | File name of new posts | `{slug}/index.md` |
-| `VCA_POST_URL` | URL pattern: `{slug}`, `{date}`, `{year}`, `{month}`, `{day}`, `{category}` | `/articles/{slug}/` |
+| `VCA_POST_URL` | URL pattern: `{slug}`, `{date}`, `{year}`, `{month}`, `{day}`, `{category}` or `{categories}` (all of them, the way Jekyll writes them) | `/articles/{slug}/` |
 | `VCA_FRONT_MATTER` | Front matter key for each field: `title`, `description`, `date`, `modified`, `category`, `excerpt`, `keywords` | `date=published,category=tags` |
 | `VCA_FRONT_MATTER_EXTRA` | Fixed keys for new posts, as JSON | `{"author": "Ana"}` |
 | `VCA_CATEGORIES` | Allowed categories. By default, the ones your posts already use | `Business,DevOps` |
 
-It reads YAML and TOML front matter and keeps every key and comment it doesn't know. When it improves an article, what it can't write stays as it was: images, embeds, components, shortcodes, diagrams, admonitions, block formulas and code with a title or highlighted lines. If the text has something that a rewrite would break, such as footnotes, inline HTML, inline formulas, task lists or template expressions, it doesn't improve that article and tells you why.
+It reads YAML and TOML front matter and keeps every key and comment it doesn't know. When it improves an article, what it can't write stays as it was: images, embeds, components, shortcodes, diagrams, admonitions, block formulas and code with a title or highlighted lines. If the text has something that a rewrite would break, such as footnotes, inline HTML, inline formulas, task lists or template expressions, it doesn't improve that article. If you ask for it, it tells you why.
 
-The rest is rewritten in plain Markdown, so an improved article loses its italics, its horizontal rules and the alignment of its tables, and nested lists become flat. You see it in the PR before publishing.
+The rest is rewritten in plain Markdown, so an improved article loses its italics, its horizontal rules and the alignment of its tables, and nested lists become flat. On Jekyll, code with a pipe inside a table becomes plain text. You see it in the PR before publishing.
 
 Markdown sites have no list of services, so describe them in a `vca.json` file at the root of the site's repository. It's optional, but the plan and the monthly report are much better with it:
 
